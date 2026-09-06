@@ -79,6 +79,7 @@ export function getPublicUrl(path: string): string {
   }
   
   // If it's already a full URL, return as is
+  if (path.startsWith('/api/files/')) return path;
   if (path.startsWith('http')) {
     return path;
   }
