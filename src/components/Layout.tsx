@@ -7,7 +7,6 @@ const Layout: React.FC = () => {
   const location = useLocation();
 
   const isActive = (path: string) => {
-    if (path === '/home' && location.pathname === '/') return true;
     return location.pathname.startsWith(path);
   };
 
@@ -22,7 +21,7 @@ const Layout: React.FC = () => {
       {/* Header */}
       <header className="bg-gray-950 border-b border-gray-800 px-4 py-3">
         <div className="flex items-center justify-between max-w-4xl mx-auto">
-          <Link to="/" className="flex items-center space-x-2">
+          <Link to="/texts" className="flex items-center space-x-2">
             <div className="w-8 h-8 bg-emerald-500 rounded-full flex items-center justify-center">
               <span className="text-white font-bold">◎</span>
             </div>

@@ -171,18 +171,15 @@ export const api = {
         q = q.textSearch('ts', qText, { type: 'websearch', config: 'simple' });
       }
 
-      // Сортировка: пины сверху, потом taken_at desc, потом created_at desc
+      // По умолчанию — последние добавленные записи сверху.
+      // taken_at — дата самого снимка, а не загрузки, поэтому для ленты не подходит.
       const sort = query.sort || 'created_at_desc';
       if (sort === 'title_asc') {
-        q = q.order('is_pinned', { ascending: false, nullsFirst: false })
-             .order('title', { ascending: true, nullsFirst: true });
+        q = q.order('title', { ascending: true, nullsFirst: true });
       } else if (sort === 'created_at_asc') {
-        q = q.order('is_pinned', { ascending: false, nullsFirst: false })
-             .order('created_at', { ascending: true, nullsFirst: false });
+        q = q.order('created_at', { ascending: true, nullsFirst: false });
       } else {
-        q = q.order('is_pinned', { ascending: false, nullsFirst: false })
-             .order('taken_at', { ascending: false, nullsFirst: false })
-             .order('created_at', { ascending: false, nullsFirst: false });
+        q = q.order('created_at', { ascending: false, nullsFirst: false });
       }
 
       // Пагинация

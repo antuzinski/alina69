@@ -91,8 +91,8 @@ function App() {
               <Layout />
             </ProtectedRoute>
           }>
-            <Route index element={<HomePage />} />
-            <Route path="home" element={<Navigate to="/" replace />} />
+            <Route index element={<Navigate to="/texts" replace />} />
+            <Route path="home" element={<HomePage />} />
             <Route path="texts" element={<TextsPage />} />
             <Route path="images" element={<ImagesPage />} />
             <Route path="admin" element={<AdminPage />} />

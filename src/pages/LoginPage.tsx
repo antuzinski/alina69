@@ -15,7 +15,7 @@ const LoginPage: React.FC = () => {
     const checkAuth = async () => {
       const { data: { session } } = await supabase.auth.getSession();
       if (session) {
-        navigate('/home');
+        navigate('/texts');
       }
     };
 
@@ -26,7 +26,7 @@ const LoginPage: React.FC = () => {
   useEffect(() => {
     const { data: { subscription } } = supabase.auth.onAuthStateChange((event, session) => {
       if (event === 'SIGNED_IN' && session) {
-        navigate('/home');
+        navigate('/texts');
       }
     });
 
@@ -51,8 +51,8 @@ const LoginPage: React.FC = () => {
     console.log('Login result:', result);
 
     if (result.success) {
-      console.log('Login successful, navigating to /home');
-      navigate('/home');
+      console.log('Login successful, navigating to /texts');
+      navigate('/texts');
     } else {
       setError(result.error || 'Ошибка входа');
     }
