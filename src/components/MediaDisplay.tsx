@@ -1,4 +1,4 @@
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState, useRef, useEffect, useMemo } from 'react';
 import { Play, Pause, Volume2, VolumeX, AlertCircle } from 'lucide-react';
 import { storage } from '../lib/storage';
 import { MediaType } from '../lib/supabase';
@@ -13,6 +13,10 @@ interface MediaDisplayProps {
   showControls?: boolean;
 }
 
+// Компоненты размонтируются при переходе в карточку. Память о уже показанных
+// URL убирает ложный экран «Загрузка...» при возврате в галерею.
+const loadedMediaUrls = new Set<string>();
+
 const MediaDisplay: React.FC<MediaDisplayProps> = ({
   src,
   alt,
@@ -22,26 +26,22 @@ const MediaDisplay: React.FC<MediaDisplayProps> = ({
   onError,
   showControls = true
 }) => {
+  const mediaUrl = useMemo(() => {
+    if (!src) return '';
+    if (src.startsWith('http') || src.startsWith('data:')) return src;
+    return storage.getPublicUrl(src);
+  }, [src]);
+
   const [hasError, setHasError] = useState(false);
-  const [isLoading, setIsLoading] = useState(true);
+  const [isLoading, setIsLoading] = useState(() => !loadedMediaUrls.has(mediaUrl));
   const [isPlaying, setIsPlaying] = useState(false);
   const [isMuted, setIsMuted] = useState(true);
   const [canPlay, setCanPlay] = useState(false);
   const videoRef = useRef<HTMLVideoElement>(null);
 
-  const getMediaUrl = () => {
-    if (!src) return '';
-    if (src.startsWith('http') || src.startsWith('data:')) {
-      return src;
-    }
-    return storage.getPublicUrl(src);
-  };
-
-  const mediaUrl = getMediaUrl();
-
   useEffect(() => {
     setHasError(false);
-    setIsLoading(true);
+    setIsLoading(!loadedMediaUrls.has(mediaUrl));
     setIsPlaying(false);
     setCanPlay(false);
   }, [src, mediaUrl]);
@@ -52,6 +52,7 @@ const MediaDisplay: React.FC<MediaDisplayProps> = ({
   };
 
   const handleVideoCanPlay = () => {
+    loadedMediaUrls.add(mediaUrl);
     setCanPlay(true);
     setIsLoading(false);
     setHasError(false);
@@ -121,6 +122,7 @@ const MediaDisplay: React.FC<MediaDisplayProps> = ({
   };
 
   const handleMediaLoad = () => {
+    loadedMediaUrls.add(mediaUrl);
     setIsLoading(false);
     setHasError(false);
   };

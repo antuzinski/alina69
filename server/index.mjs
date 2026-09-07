@@ -70,7 +70,7 @@ async function serveFile(req,res,file,privateFile=false) {
   if(!match[1]) start=Math.max(0,info.size-Number(match[2])); else {start=Number(match[1]); if(match[2]) end=Math.min(end,Number(match[2]));}
   if(start>end || start>=info.size){res.writeHead(416,{'Content-Range':`bytes */${info.size}`});return res.end();} status=206;
  }
- const headers={'Content-Type':mime[path.extname(file).toLowerCase()]||'application/octet-stream','Content-Length':Math.max(0,end-start+1),'Accept-Ranges':'bytes','Cache-Control':privateFile?'private, no-cache':file.endsWith('.html')?'no-cache':'public, max-age=3600'};
+ const headers={'Content-Type':mime[path.extname(file).toLowerCase()]||'application/octet-stream','Content-Length':Math.max(0,end-start+1),'Accept-Ranges':'bytes','Cache-Control':privateFile?'private, max-age=31536000, immutable':file.endsWith('.html')?'no-cache':'public, max-age=3600'};
  if(status===206) headers['Content-Range']=`bytes ${start}-${end}/${info.size}`;
  res.writeHead(status,headers); if(req.method==='HEAD'||info.size===0)return res.end();
  await pipeline(createReadStream(file,{start,end}),res);

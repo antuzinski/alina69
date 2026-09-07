@@ -90,8 +90,8 @@ const ImagesPage: React.FC = () => {
   });
 
   const getTileHeightClass = (id: string, index: number, mediaType?: string | null) => {
-    if (mediaType === 'video') return 'h-72 sm:h-80';
-    const variants = ['h-48', 'h-56', 'h-64', 'h-72', 'h-80'];
+    if (mediaType === 'video') return '[grid-row:span_16]';
+    const variants = ['[grid-row:span_10]', '[grid-row:span_12]', '[grid-row:span_14]', '[grid-row:span_16]', '[grid-row:span_18]'];
     return variants[[...id].reduce((sum, char) => sum + char.charCodeAt(0), index) % variants.length];
   };
 
@@ -132,7 +132,7 @@ const ImagesPage: React.FC = () => {
     {isSelectionMode && <div className="sticky top-2 z-20 mb-4 flex items-center justify-between gap-3 bg-gray-800/95 backdrop-blur border border-gray-700 rounded-lg p-3"><span className="text-sm text-gray-200">Выбрано: {selectedIds.size}</span><div className="flex gap-2"><button onClick={() => setSelectedIds(new Set(items.map(item => item.id)))} className="text-sm px-3 py-2 rounded bg-gray-700 hover:bg-gray-600">Все загруженные</button><button onClick={() => confirmDelete([...selectedIds])} disabled={!selectedIds.size || deleteMediaMutation.isPending} className="flex items-center gap-2 text-sm px-3 py-2 rounded bg-red-700 hover:bg-red-600 disabled:opacity-50"><Trash2 className="w-4 h-4" />{deleteMediaMutation.isPending ? 'Удаляю...' : 'Удалить'}</button></div></div>}
     {deleteMediaMutation.error && <div className="mb-4 bg-red-900/50 border border-red-700 rounded-lg p-3 text-red-300 text-sm">{(deleteMediaMutation.error as Error).message}</div>}
     {items.length === 0 && subfolders.length === 0 ? <div className="text-center py-12 text-gray-500">{hasSearch ? 'Ничего не найдено' : 'Пока нет медиа-файлов'}</div> : items.length === 0 ? <div className="text-center py-8 text-gray-500">В этой папке пока нет медиа-файлов</div> : <>
-      <div className="columns-2 gap-3 sm:columns-3 sm:gap-4 lg:columns-4 mb-8 [column-fill:auto]">
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 auto-rows-[8px] grid-flow-row-dense gap-3 sm:gap-4 mb-8">
         {items.map((item, index) => {
           const selected = selectedIds.has(item.id);
           return <article key={item.id} role="link" tabIndex={0} onClick={() => isSelectionMode ? toggleSelected(item.id) : navigate(`/item/${item.id}`)} onKeyDown={event => { if (event.key === 'Enter') isSelectionMode ? toggleSelected(item.id) : navigate(`/item/${item.id}`); }} className={`group mb-3 sm:mb-4 block break-inside-avoid bg-gray-800 rounded-lg overflow-hidden hover:ring-2 hover:ring-emerald-500 transition-all relative cursor-pointer ${getTileHeightClass(item.id, index, item.media_type)} ${selected ? 'ring-2 ring-emerald-400' : ''}`}>
