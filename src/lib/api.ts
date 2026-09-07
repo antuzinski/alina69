@@ -79,7 +79,7 @@ export interface ItemsQuery {
   tags?: string[] | { value?: string; name?: string }[] | string | unknown;
   limit?: number;
   cursor?: string;
-  sort?: 'created_at_desc' | 'created_at_asc' | 'title_asc';
+  sort?: 'created_at_desc' | 'created_at_asc' | 'title_asc' | 'uploaded_at_desc';
 }
 
 export interface ItemsResponse {
@@ -171,15 +171,21 @@ export const api = {
         q = q.textSearch('ts', qText, { type: 'websearch', config: 'simple' });
       }
 
-      // По умолчанию — последние добавленные записи сверху.
-      // taken_at — дата самого снимка, а не загрузки, поэтому для ленты не подходит.
+      // Обычные списки сохраняют закреплённые записи сверху.
+      // Лента медиа явно передаёт uploaded_at_desc: created_at — дата загрузки.
       const sort = query.sort || 'created_at_desc';
-      if (sort === 'title_asc') {
-        q = q.order('title', { ascending: true, nullsFirst: true });
-      } else if (sort === 'created_at_asc') {
-        q = q.order('created_at', { ascending: true, nullsFirst: false });
-      } else {
+      if (sort === 'uploaded_at_desc') {
         q = q.order('created_at', { ascending: false, nullsFirst: false });
+      } else if (sort === 'title_asc') {
+        q = q.order('is_pinned', { ascending: false, nullsFirst: false })
+             .order('title', { ascending: true, nullsFirst: true });
+      } else if (sort === 'created_at_asc') {
+        q = q.order('is_pinned', { ascending: false, nullsFirst: false })
+             .order('created_at', { ascending: true, nullsFirst: false });
+      } else {
+        q = q.order('is_pinned', { ascending: false, nullsFirst: false })
+             .order('taken_at', { ascending: false, nullsFirst: false })
+             .order('created_at', { ascending: false, nullsFirst: false });
       }
 
       // Пагинация

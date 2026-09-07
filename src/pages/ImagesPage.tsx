@@ -41,6 +41,7 @@ const ImagesPage: React.FC = () => {
         type: 'image',
         folder: currentFolderId || undefined,
         q: debouncedSearchQuery || undefined,
+        sort: 'uploaded_at_desc',
         limit: visibleLimit,
       });
     },
