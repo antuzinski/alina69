@@ -1,7 +1,7 @@
 import React from 'react';
 import { useParams, useNavigate, Link } from 'react-router-dom';
-import { useQuery } from '@tanstack/react-query';
-import { ArrowLeft, Calendar, Tag, Folder, CreditCard as Edit } from 'lucide-react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { ArrowLeft, Calendar, Tag, Folder, CreditCard as Edit, Pencil, Trash2 } from 'lucide-react';
 import { api } from '../lib/api';
 import { requireAuth } from '../lib/auth';
 import ImageWithFallback from '../components/ImageWithFallback';
@@ -12,12 +12,29 @@ import EmojiReactions from '../components/EmojiReactions';
 const ItemDetailPage: React.FC = () => {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
   
   const { data: item, isLoading, error } = useQuery({
     queryKey: ['item', id],
     queryFn: () => api.getItem(id!),
     enabled: !!id,
     staleTime: 5 * 60 * 1000,
+  });
+
+  const renameMutation = useMutation({
+    mutationFn: ({ itemId, title }: { itemId: string; title: string }) => api.updateItem(itemId, { title }),
+    onSuccess: (_updatedItem, variables) => {
+      queryClient.invalidateQueries({ queryKey: ['item', variables.itemId] });
+      queryClient.invalidateQueries({ queryKey: ['items'] });
+    },
+  });
+
+  const deleteMutation = useMutation({
+    mutationFn: api.deleteItem,
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['items'] });
+      navigate('/images');
+    },
   });
 
   if (isLoading) {
@@ -59,6 +76,18 @@ const ItemDetailPage: React.FC = () => {
       hour: '2-digit',
       minute: '2-digit'
     });
+  };
+
+  const renameMedia = () => {
+    const title = window.prompt('Новое название', item.title || '');
+    if (title === null) return;
+    void renameMutation.mutate({ itemId: item.id, title: title.trim() });
+  };
+
+  const deleteMedia = () => {
+    if (window.confirm(`Удалить "${item.title || 'этот медиафайл'}"? Это нельзя отменить.`)) {
+      void deleteMutation.mutate(item.id);
+    }
   };
 
   const renderContent = () => {
@@ -156,12 +185,19 @@ const ItemDetailPage: React.FC = () => {
             <span>Назад</span>
           </button>
           
-          <Link
-            to={`/admin/edit/${item.id}`}
-            className="p-2 text-gray-400 hover:text-emerald-500 transition-colors"
-          >
-            <Edit className="w-5 h-5" />
-          </Link>
+          <div className="flex items-center gap-1">
+            {item.type === 'image' && <>
+              <button onClick={renameMedia} disabled={renameMutation.isPending} className="p-2 text-gray-400 hover:text-emerald-500 transition-colors" title="Переименовать">
+                <Pencil className="w-5 h-5" />
+              </button>
+              <button onClick={deleteMedia} disabled={deleteMutation.isPending} className="p-2 text-gray-400 hover:text-red-500 transition-colors" title="Удалить">
+                <Trash2 className="w-5 h-5" />
+              </button>
+            </>}
+            <Link to={`/admin/edit/${item.id}`} className="p-2 text-gray-400 hover:text-emerald-500 transition-colors" title="Редактировать">
+              <Edit className="w-5 h-5" />
+            </Link>
+          </div>
         </div>
       </header>
 

@@ -78,7 +78,7 @@ export interface ItemsQuery {
   folder?: string | { id?: string } | unknown;
   tags?: string[] | { value?: string; name?: string }[] | string | unknown;
   limit?: number;
-  cursor?: string;
+  offset?: number;
   sort?: 'created_at_desc' | 'created_at_asc' | 'title_asc' | 'uploaded_at_desc';
 }
 
@@ -141,6 +141,7 @@ export const api = {
         qText,
         sort: query.sort,
         limit: query.limit,
+        offset: query.offset,
       });
 
       // начинаем с select, чтобы получить FilterBuilder
@@ -175,7 +176,8 @@ export const api = {
       // Лента медиа явно передаёт uploaded_at_desc: created_at — дата загрузки.
       const sort = query.sort || 'created_at_desc';
       if (sort === 'uploaded_at_desc') {
-        q = q.order('created_at', { ascending: false, nullsFirst: false });
+        q = q.order('created_at', { ascending: false, nullsFirst: false })
+             .order('id', { ascending: false });
       } else if (sort === 'title_asc') {
         q = q.order('is_pinned', { ascending: false, nullsFirst: false })
              .order('title', { ascending: true, nullsFirst: true });
@@ -190,7 +192,8 @@ export const api = {
 
       // Пагинация
       const limit = query.limit ?? 20;
-      q = q.limit(limit);
+      const offset = Math.max(0, query.offset ?? 0);
+      q = q.range(offset, offset + limit - 1);
 
       const { data, error, count } = await q.abortSignal(controller.signal);
       clearTimeout(timeoutId);
@@ -364,9 +367,24 @@ export const api = {
   async deleteItem(id: string): Promise<boolean> {
     try {
       debugLog('deleteItem called with id', id);
+      const { data: existingItem, error: existingItemError } = await supabase
+        .from('items')
+        .select('image_url')
+        .eq('id', id)
+        .single();
+      if (existingItemError) throw existingItemError;
+
       const { error } = await supabase.from('items').delete().eq('id', id);
       debugLog('deleteItem supabase response', { error });
       if (error) throw error;
+
+      // Медиа лежит на persistent volume. Удаляем сам файл только после того,
+      // как запись успешно удалена из БД; внешние URL не трогаем.
+      const mediaPath = existingItem?.image_url;
+      if (mediaPath && !mediaPath.startsWith('http') && !mediaPath.startsWith('/api/files/')) {
+        const mediaDeleted = await storage.deleteMedia(mediaPath);
+        if (!mediaDeleted) debugError('deleteItem media cleanup', { id, mediaPath });
+      }
       return true;
     } catch (error) {
       debugError('deleteItem', error);
