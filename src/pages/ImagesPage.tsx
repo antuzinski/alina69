@@ -1,7 +1,7 @@
-import React, { useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useSearchParams, Link } from 'react-router-dom';
-import { Folder, ArrowLeft, Search, Plus, Play, ChevronLeft, ChevronRight } from 'lucide-react';
+import { Folder, ArrowLeft, Plus, Play } from 'lucide-react';
 import SearchBar from '../components/SearchBar';
 import ImageWithFallback from '../components/ImageWithFallback';
 import { api } from '../lib/api';
@@ -13,8 +13,9 @@ const ImagesPage: React.FC = () => {
   const [searchQuery, setSearchQuery] = useState('');
   const debouncedSearchQuery = useDebounce(searchQuery, 1500);
   const currentFolderId = searchParams.get('folder');
-  const [currentPage, setCurrentPage] = useState(1);
-  const ITEMS_PER_PAGE = 20;
+  const [visibleLimit, setVisibleLimit] = useState(30);
+  const LOAD_STEP = 30;
+  const loadMoreRef = useRef<HTMLDivElement | null>(null);
   
   // Get folders
   const { data: folders } = useQuery({
@@ -33,47 +34,60 @@ const ImagesPage: React.FC = () => {
   ) || [];
 
   // Get images in current folder
-  const { data, isLoading, error } = useQuery({
-    queryKey: ['items', 'image', currentFolderId, debouncedSearchQuery, currentPage],
+  const { data, isLoading, isFetching, error } = useQuery({
+    queryKey: ['items', 'image', currentFolderId, debouncedSearchQuery, visibleLimit],
     queryFn: async () => {
-      if (debouncedSearchQuery) {
-        // For search, get all results without pagination
-        return api.getItems({
-          type: 'image',
-          folder: currentFolderId || undefined,
-          q: debouncedSearchQuery,
-          limit: 500
-        });
-      } else {
-        // For normal browsing, get specific page
-        const offset = (currentPage - 1) * ITEMS_PER_PAGE;
-        return api.getItems({
-          type: 'image',
-          folder: currentFolderId || undefined,
-          limit: ITEMS_PER_PAGE + offset + ITEMS_PER_PAGE,
-        }).then(response => {
-          // Simulate offset by slicing the results
-          const allItems = response.data.items || [];
-          const pageItems = allItems.slice(offset, offset + ITEMS_PER_PAGE);
-
-          return {
-            ...response,
-            data: {
-              ...response.data,
-              items: pageItems
-            }
-          };
-        });
-      }
+      return api.getItems({
+        type: 'image',
+        folder: currentFolderId || undefined,
+        q: debouncedSearchQuery || undefined,
+        limit: visibleLimit,
+      });
     },
     staleTime: 10 * 60 * 1000,
+    keepPreviousData: true,
     retry: 2,
   });
 
-  // Reset to page 1 when search or folder changes
+  // Reset loaded media when search or folder changes
   React.useEffect(() => {
-    setCurrentPage(1);
+    setVisibleLimit(30);
   }, [debouncedSearchQuery, currentFolderId]);
+
+  const items = data?.data.items || [];
+  const totalCount = data?.meta?.count || 0;
+  const hasMore = items.length < totalCount;
+  const hasSearch = !!debouncedSearchQuery;
+
+  React.useEffect(() => {
+    const target = loadMoreRef.current;
+    if (!target || !hasMore) return;
+
+    const observer = new IntersectionObserver(
+      ([entry]) => {
+        if (entry.isIntersecting) {
+          setVisibleLimit((current) => Math.min(current + LOAD_STEP, Math.max(totalCount, current)));
+        }
+      },
+      { rootMargin: '900px 0px' }
+    );
+
+    observer.observe(target);
+    return () => observer.disconnect();
+  }, [hasMore, totalCount]);
+
+  const getTileHeightClass = (id: string, index: number, mediaType?: string | null) => {
+    if (mediaType === 'video') return 'h-72 sm:h-80';
+    const variants = ['h-48', 'h-56', 'h-64', 'h-72', 'h-80'];
+    const seed = [...id].reduce((sum, char) => sum + char.charCodeAt(0), index);
+    return variants[seed % variants.length];
+  };
+
+  const loadedText = useMemo(() => {
+    if (searchQuery !== debouncedSearchQuery) return 'Поиск...';
+    if (!totalCount) return '';
+    return `Показано ${items.length} из ${totalCount}`;
+  }, [debouncedSearchQuery, items.length, searchQuery, totalCount]);
 
   const handleFolderClick = (folderId: string) => {
     setSearchParams({ folder: folderId });
@@ -119,58 +133,6 @@ const ImagesPage: React.FC = () => {
     );
   }
 
-  const items = data?.data.items || [];
-  const totalCount = data?.meta?.count || 0;
-  const totalPages = Math.ceil(totalCount / ITEMS_PER_PAGE);
-  const hasSearch = !!debouncedSearchQuery;
-
-  // Pagination helpers
-  const goToPage = (page: number) => {
-    if (page >= 1 && page <= totalPages) {
-      setCurrentPage(page);
-      window.scrollTo({ top: 0, behavior: 'smooth' });
-    }
-  };
-
-  const getPageNumbers = () => {
-    const pages = [];
-    const maxVisible = 7;
-
-    if (totalPages <= maxVisible) {
-      for (let i = 1; i <= totalPages; i++) {
-        pages.push(i);
-      }
-    } else {
-      if (currentPage <= 4) {
-        for (let i = 1; i <= 5; i++) {
-          pages.push(i);
-        }
-        if (totalPages > 6) {
-          pages.push('...');
-          pages.push(totalPages);
-        }
-      } else if (currentPage >= totalPages - 3) {
-        pages.push(1);
-        if (totalPages > 6) {
-          pages.push('...');
-        }
-        for (let i = totalPages - 4; i <= totalPages; i++) {
-          pages.push(i);
-        }
-      } else {
-        pages.push(1);
-        pages.push('...');
-        for (let i = currentPage - 1; i <= currentPage + 1; i++) {
-          pages.push(i);
-        }
-        pages.push('...');
-        pages.push(totalPages);
-      }
-    }
-
-    return pages;
-  };
-
   // Build breadcrumb path
   const buildBreadcrumb = () => {
     if (!currentFolder) return [];
@@ -190,7 +152,7 @@ const ImagesPage: React.FC = () => {
   const breadcrumb = buildBreadcrumb();
 
   return (
-    <div className="p-4 max-w-4xl mx-auto">
+    <div className="p-4 max-w-6xl mx-auto">
       {/* Navigation Header */}
       <div className="mb-6">
         {/* Header with quick add button */}
@@ -286,22 +248,21 @@ const ImagesPage: React.FC = () => {
         <div>
           {hasSearch ? (
             <>
-              Найдено: {items.length} из {totalCount} медиа-файлов
+              Найдено: {totalCount} медиа-файлов
               {searchQuery !== debouncedSearchQuery && (
                 <span className="ml-2 text-yellow-500">Поиск...</span>
               )}
             </>
           ) : (
             <>
-              Страница {currentPage} из {totalPages}
-              <span className="ml-2">({totalCount} медиа-файлов всего)</span>
+              {totalCount} медиа-файлов всего
             </>
           )}
         </div>
 
-        {!hasSearch && totalPages > 1 && (
+        {loadedText && (
           <div className="text-xs text-gray-500">
-            Показано {Math.min(ITEMS_PER_PAGE, items.length)} из {ITEMS_PER_PAGE}
+            {loadedText}
           </div>
         )}
       </div>
@@ -334,12 +295,12 @@ const ImagesPage: React.FC = () => {
               <h3 className="text-lg font-semibold text-gray-100 mb-3">
                 {debouncedSearchQuery ? 'Результаты поиска' : 'Медиа-файлы'}
               </h3>
-              <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-4 mb-8">
-                {items.map((item) => (
+              <div className="columns-2 gap-3 sm:columns-3 sm:gap-4 lg:columns-4 mb-8 [column-fill:_balance]">
+                {items.map((item, index) => (
                   <Link
                     key={item.id}
                     to={`/item/${item.id}`}
-                    className="group aspect-square bg-gray-800 rounded-lg overflow-hidden hover:ring-2 hover:ring-emerald-500 transition-all relative"
+                    className={`group mb-3 sm:mb-4 block break-inside-avoid bg-gray-800 rounded-lg overflow-hidden hover:ring-2 hover:ring-emerald-500 transition-all relative ${getTileHeightClass(item.id, index, item.media_type)}`}
                   >
                     {item.image_url ? (
                       <ImageWithFallback
@@ -385,57 +346,17 @@ const ImagesPage: React.FC = () => {
             </>
           )}
 
-          {/* Pagination - only show for normal browsing, not search */}
-          {!hasSearch && totalPages > 1 && (
-            <div className="flex items-center justify-center space-x-2">
-              {/* Previous button */}
+          <div ref={loadMoreRef} className="h-10" />
+
+          {hasMore && (
+            <div className="flex justify-center pb-8">
               <button
-                onClick={() => goToPage(currentPage - 1)}
-                disabled={currentPage === 1}
-                className="flex items-center space-x-1 px-3 py-2 rounded-lg bg-gray-800 hover:bg-gray-700 disabled:bg-gray-800 disabled:opacity-50 disabled:cursor-not-allowed text-gray-300 hover:text-white transition-colors"
+                onClick={() => setVisibleLimit((current) => Math.min(current + LOAD_STEP, totalCount))}
+                disabled={isFetching}
+                className="px-4 py-2 rounded-lg bg-gray-800 hover:bg-gray-700 disabled:opacity-60 disabled:cursor-wait text-gray-300 hover:text-white transition-colors"
               >
-                <ChevronLeft className="w-4 h-4" />
-                <span className="hidden sm:inline">Назад</span>
+                {isFetching ? 'Загружаю...' : 'Показать ещё'}
               </button>
-
-              {/* Page numbers */}
-              <div className="flex items-center space-x-1">
-                {getPageNumbers().map((page, index) => (
-                  <React.Fragment key={index}>
-                    {page === '...' ? (
-                      <span className="px-3 py-2 text-gray-500">...</span>
-                    ) : (
-                      <button
-                        onClick={() => goToPage(page as number)}
-                        className={`px-3 py-2 rounded-lg transition-colors ${
-                          currentPage === page
-                            ? 'bg-emerald-600 text-white'
-                            : 'bg-gray-800 hover:bg-gray-700 text-gray-300 hover:text-white'
-                        }`}
-                      >
-                        {page}
-                      </button>
-                    )}
-                  </React.Fragment>
-                ))}
-              </div>
-
-              {/* Next button */}
-              <button
-                onClick={() => goToPage(currentPage + 1)}
-                disabled={currentPage === totalPages}
-                className="flex items-center space-x-1 px-3 py-2 rounded-lg bg-gray-800 hover:bg-gray-700 disabled:bg-gray-800 disabled:opacity-50 disabled:cursor-not-allowed text-gray-300 hover:text-white transition-colors"
-              >
-                <span className="hidden sm:inline">Вперед</span>
-                <ChevronRight className="w-4 h-4" />
-              </button>
-            </div>
-          )}
-
-          {/* Page info for mobile */}
-          {!hasSearch && totalPages > 1 && (
-            <div className="text-center mt-4 text-xs text-gray-500">
-              Страница {currentPage} из {totalPages}
             </div>
           )}
         </>
