@@ -1,7 +1,9 @@
 import http from 'node:http';
 import { createReadStream } from 'node:fs';
-import { mkdir, stat, rename, unlink } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, stat, rename, unlink } from 'node:fs/promises';
 import path from 'node:path';
+import { tmpdir } from 'node:os';
+import { importMedia, makeMediaBucket } from './media-bucket.mjs';
 import { pipeline } from 'node:stream/promises';
 import { Transform } from 'node:stream';
 import { createWriteStream } from 'node:fs';
@@ -12,6 +14,9 @@ import bcrypt from 'bcryptjs';
 
 const port = Number(process.env.PORT || 8080);
 const storageRoot = path.resolve(process.env.STORAGE_PATH || '/data/images');
+const bucketMode = process.env.MEDIA_MODE || 'disk';
+if(!['disk','import','bucket'].includes(bucketMode)) throw new Error('Invalid media mode');
+const mediaBucket = bucketMode==='disk'?null:makeMediaBucket(process.env);
 const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL, max: 5 });
 const postgrestUrl = new URL(process.env.DATABASE_URL);
 postgrestUrl.searchParams.delete('uselibpqcompat');
@@ -19,7 +24,7 @@ const jwtSecret = randomBytes(48).toString('hex');
 const production = process.env.NODE_ENV === 'production';
 const cookieName = production ? '__Host-alina_session' : 'alina_session';
 const ttl = 30 * 24 * 3600;
-await mkdir(storageRoot, { recursive: true });
+if(bucketMode==='disk') await mkdir(storageRoot, { recursive: true });
 await pool.query(`CREATE TABLE IF NOT EXISTS auth.app_sessions (
  token_hash text PRIMARY KEY, user_id uuid NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
  expires_at timestamptz NOT NULL);`);
@@ -75,6 +80,43 @@ async function serveFile(req,res,file,privateFile=false) {
  res.writeHead(status,headers); if(req.method==='HEAD'||info.size===0)return res.end();
  await pipeline(createReadStream(file,{start,end}),res);
 }
+const mediaTypeFor = file => mime[path.extname(file).toLowerCase()]||'application/octet-stream';
+async function serveBucketFile(req,res,key) {
+ let info;
+ try { info = await mediaBucket.head(key); }
+ catch(err) {
+  if(err.$metadata?.httpStatusCode!==404) throw err;
+  return json(res,404,{error:'File not found'});
+ }
+ const size=info.ContentLength;
+ let range, status=200;
+ const headers={'Content-Type':mediaTypeFor(key),'Content-Length':size,'Accept-Ranges':'bytes','Cache-Control':'private, max-age=31536000, immutable'};
+ if(req.headers.range) {
+  const m=/^bytes=(\d*)-(\d*)$/.exec(req.headers.range);
+  const a=m?.[1],b=m?.[2];
+  const start=a?Number(a):Math.max(0,size-Number(b));
+  const end=a&&b?Math.min(size-1,Number(b)):size-1;
+  if(!m||(!a&&!b)||!Number.isSafeInteger(start)||!Number.isSafeInteger(end)||start>end||start>=size||(!a&&Number(b)===0)) {
+   res.writeHead(416,{'Content-Range':`bytes */${size}`});return res.end();
+  }
+  status=206;range=`bytes=${start}-${end}`;
+  headers['Content-Length']=end-start+1;
+  headers['Content-Range']=`bytes ${start}-${end}/${size}`;
+ }
+ if(req.method==='HEAD'||size===0){res.writeHead(status,headers);return res.end();}
+ const object=await mediaBucket.get(key,range);
+ res.writeHead(status,headers);
+ return pipeline(object.Body,res);
+}
+async function writeBucketFile(req,key) {
+ const dir=await mkdtemp(path.join(tmpdir(),'alina-upload-'));
+ const temp=path.join(dir,'upload');
+ let size=0;
+ try {
+  await pipeline(req,new Transform({transform(chunk,encoding,cb){size+=chunk.length;cb(size>200*1024*1024?new Error('File too large'):null,chunk);}}),createWriteStream(temp,{flags:'wx'}));
+  await mediaBucket.put(key,temp,size,mediaTypeFor(key));
+ } finally { await rm(dir,{recursive:true,force:true}); }
+}
 const server=http.createServer(async(req,res)=>{
  try {
   res.setHeader('X-Content-Type-Options','nosniff');
@@ -125,15 +167,21 @@ const server=http.createServer(async(req,res)=>{
    }
    if(pathname.startsWith('/api/files/')) {
     const file=filePath(pathname.slice('/api/files/'.length));
-    if(req.method==='GET'||req.method==='HEAD')return await serveFile(req,res,file,true);
+    const key=path.relative(storageRoot,file).split(path.sep).join('/');
+    if(req.method==='GET'||req.method==='HEAD')return bucketMode==='bucket'?await serveBucketFile(req,res,key):await serveFile(req,res,file,true);
+    if(bucketMode==='import')return json(res,503,{error:'Media storage maintenance'});
     if(req.method==='PUT') {
      const extension=path.extname(file).toLowerCase();
      if(!['.jpg','.jpeg','.png','.webp','.gif','.mp4','.webm','.mov','.avi','.3gp','.3g2'].includes(extension))return json(res,415,{error:'Unsupported media type'});
+     if(bucketMode==='bucket') {
+      await writeBucketFile(req,key);
+      return json(res,200,{path:key});
+     }
      await mkdir(path.dirname(file),{recursive:true});const temp=file+'.'+randomBytes(8).toString('hex')+'.tmp';let size=0;
      try {await pipeline(req,new Transform({transform(chunk,encoding,cb){size+=chunk.length;cb(size>200*1024*1024?new Error('File too large'):null,chunk);}}),createWriteStream(temp,{flags:'wx'}));await rename(temp,file);}catch(error){await unlink(temp).catch(()=>{});throw error;}
      return json(res,200,{path:decodeURIComponent(pathname.slice('/api/files/'.length))});
     }
-    if(req.method==='DELETE'){await unlink(file).catch(e=>{if(e.code!=='ENOENT')throw e;});return json(res,200,{ok:true});}
+    if(req.method==='DELETE'){if(bucketMode==='bucket'){await mediaBucket.delete(key);return json(res,200,{ok:true});}await unlink(file).catch(e=>{if(e.code!=='ENOENT')throw e;});return json(res,200,{ok:true});}
    }
    return json(res,404,{error:'Not found'});
   }
@@ -145,5 +193,10 @@ const server=http.createServer(async(req,res)=>{
  }catch(error){console.error('Request failed:',error.code||error.name);if(!res.headersSent)json(res,500,{error:'Ошибка сервера'});else res.destroy();}
 });
 server.listen(port,'0.0.0.0',()=>console.log(`Application listening on ${port}`));
+if(bucketMode==='import') {
+ importMedia(storageRoot,mediaBucket,mediaTypeFor)
+  .then(({files,bytes})=>console.log(`MEDIA_IMPORT_VERIFIED files=${files} bytes=${bytes}`))
+  .catch(error=>console.error('MEDIA_IMPORT_FAILED',error.$metadata?.httpStatusCode||error.code||error.name));
+}
 const cleanup=setInterval(()=>{const now=Date.now();for(const[key,value]of attempts)if(value.until<now)attempts.delete(key);pool.query('DELETE FROM auth.app_sessions WHERE expires_at<now()').catch(()=>{});},60000);cleanup.unref();
 process.on('SIGTERM',()=>{server.close();postgrest.kill();pool.end();});
